@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JSON Diff — Instant Visual JSON Comparison</title>
+<meta name="description" content="Compare two JSON objects visually. See added, removed, and changed fields highlighted. Free, no upload, works offline.">
+<meta name="keywords" content="json diff, json compare, json validator, visual diff, developer tool">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://jsondiff-tool.surge.sh/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="JSON Diff — Instant Visual JSON Comparison">
+<meta property="og:description" content="Compare two JSON objects visually. See differences instantly. Free, works in browser.">
+<meta property="og:url" content="https://jsondiff-tool.surge.sh/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'SF Mono',SFMono-Regular,Consolas,monospace;background:#0d1117;color:#c9d1d9;height:100vh;display:flex;flex-direction:column}
+.toolbar{display:flex;align-items:center;gap:8px;padding:8px 16px;background:#161b22;border-bottom:1px solid #30363d;flex-shrink:0}
+.toolbar .brand{font-weight:700;font-size:15px;color:#58a6ff;margin-right:8px}
+.toolbar .brand span{color:#484f58}
+.btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:5px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-family:inherit}
+.btn:hover{background:#30363d}
+.btn-primary{background:#238636;border-color:#2ea043;color:#fff}
+.btn-primary:hover{background:#2ea043}
+.main{flex:1;display:flex;overflow:hidden}
+.pane{flex:1;display:flex;flex-direction:column;border-right:1px solid #30363d}
+.pane:last-child{border-right:none}
+.pane-header{padding:6px 12px;background:#161b22;border-bottom:1px solid #30363d;font-size:11px;color:#8b949e;display:flex;justify-content:space-between}
+.pane textarea{flex:1;background:#0d1117;color:#c9d1d9;border:none;padding:12px;font-family:inherit;font-size:12px;resize:none;line-height:1.5;outline:none;tab-size:2}
+.diff-output{flex:1;overflow:auto;padding:12px;font-size:12px;line-height:1.6}
+.diff-line{white-space:pre-wrap;word-break:break-all;padding:1px 4px}
+.diff-line.added{background:#1a3a2a;color:#7ee787}
+.diff-line.removed{background:#3d1a1a;color:#ff7b72}
+.diff-line.changed{background:#3d2e1a;color:#d29922}
+.diff-line.unchanged{color:#484f58}
+.diff-line .path{color:#58a6ff;font-weight:600}
+.error{padding:12px;color:#ff7b72;font-size:12px}
+.stats{padding:6px 16px;background:#161b22;border-top:1px solid #30363d;font-size:11px;color:#8b949e;display:flex;gap:16px;flex-shrink:0}
+.stats .added-count{color:#7ee787}.stats .removed-count{color:#ff7b72}.stats .changed-count{color:#d29922}
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <span class="brand">JSON<span>Diff</span></span>
+  <button class="btn" id="btnSample">Load Sample</button>
+  <button class="btn" id="btnSwap">Swap</button>
+  <button class="btn" id="btnClear">Clear</button>
+  <button class="btn btn-primary" id="btnDiff">Compare</button>
+</div>
+<div class="main">
+  <div class="pane">
+    <div class="pane-header"><span>Left JSON (old)</span><span id="leftStatus"></span></div>
+    <textarea id="leftInput" placeholder="Paste old JSON here..." spellcheck="false"></textarea>
+  </div>
+  <div class="pane">
+    <div class="pane-header"><span>Right JSON (new)</span><span id="rightStatus"></span></div>
+    <textarea id="rightInput" placeholder="Paste new JSON here..." spellcheck="false"></textarea>
+  </div>
+  <div class="pane">
+    <div class="pane-header"><span>Diff Result</span><span id="diffStatus"></span></div>
+    <div class="diff-output" id="diffOutput"></div>
+  </div>
+</div>
+<div class="stats" id="stats" style="display:none">
+  <span>Added: <span class="added-count" id="statAdded">0</span></span>
+  <span>Removed: <span class="removed-count" id="statRemoved">0</span></span>
+  <span>Changed: <span class="changed-count" id="statChanged">0</span></span>
+  <span>Unchanged: <span id="statUnchanged">0</span></span>
+</div>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+
+function deepDiff(a,b,path=''){
+  const results=[];
+  const typeA=typeof a,typeB=typeof b;
+
+  if(a===b) return results;
+
+  if(a===undefined){results.push({type:'added',path,value:b});return results;}
+  if(b===undefined){results.push({type:'removed',path,value:a});return results;}
+
+  if(typeA!==typeB||Array.isArray(a)!==Array.isArray(b)){
+    results.push({type:'changed',path,oldVal:a,newVal:b});
+    return results;
+  }
+
+  if(Array.isArray(a)){
+    const max=Math.max(a.length,b.length);
+    for(let i=0;i<max;i++){
+      results.push(...deepDiff(a[i],b[i],`${path}[${i}]`));
+    }
+  } else if(typeA==='object'&&a!==null&&b!==null){
+    const keys=new Set([...Object.keys(a),...Object.keys(b)]);
+    for(const k of keys){
+      results.push(...deepDiff(a[k],b[k],path?`${path}.${k}`:k));
+    }
+  } else if(a!==b){
+    results.push({type:'changed',path,oldVal:a,newVal:b});
+  }
+
+  return results;
+}
+
+function formatVal(v){
+  if(v===null) return 'null';
+  if(v===undefined) return 'undefined';
+  if(typeof v==='object') return JSON.stringify(v);
+  return JSON.stringify(v);
+}
+
+function compare(){
+  const left=$('leftInput').value.trim();
+  const right=$('rightInput').value.trim();
+  const out=$('diffOutput');
+
+  if(!left||!right){out.innerHTML='<div class="error">Paste JSON in both sides to compare</div>';return;}
+
+  let jsonA,jsonB;
+  try{jsonA=JSON.parse(left);}catch(e){out.innerHTML=`<div class="error">Left JSON invalid: ${e.message}</div>`;return;}
+  try{jsonB=JSON.parse(right);}catch(e){out.innerHTML=`<div class="error">Right JSON invalid: ${e.message}</div>`;return;}
+
+  const diffs=deepDiff(jsonA,jsonB);
+  const counts={added:0,removed:0,changed:0,unchanged:0};
+
+  if(!diffs.length){
+    out.innerHTML='<div class="diff-line unchanged">JSON objects are identical.</div>';
+    $('stats').style.display='none';
+    $('diffStatus').textContent='Identical';
+    return;
+  }
+
+  let html='';
+  diffs.forEach(d=>{
+    counts[d.type]++;
+    const path=d.path||'(root)';
+    if(d.type==='added'){
+      html+=`<div class="diff-line added"><span class="path">+ ${path}</span> : ${formatVal(d.value)}</div>`;
+    } else if(d.type==='removed'){
+      html+=`<div class="diff-line removed"><span class="path">- ${path}</span> : ${formatVal(d.value)}</div>`;
+    } else if(d.type==='changed'){
+      html+=`<div class="diff-line changed"><span class="path">~ ${path}</span> : ${formatVal(d.oldVal)} → ${formatVal(d.newVal)}</div>`;
+    }
+  });
+
+  out.innerHTML=html;
+  $('stats').style.display='';
+  $('statAdded').textContent=counts.added;
+  $('statRemoved').textContent=counts.removed;
+  $('statChanged').textContent=counts.changed;
+  $('diffStatus').textContent=`${diffs.length} differences`;
+}
+
+$('btnDiff').addEventListener('click',compare);
+
+// Auto-compare on paste
+['leftInput','rightInput'].forEach(id=>{
+  $(id).addEventListener('paste',()=>setTimeout(compare,100));
+  $(id).addEventListener('input',()=>{
+    try{JSON.parse($(id).value);$(id==='leftInput'?'leftStatus':'rightStatus').textContent='Valid';}
+    catch{$(id==='leftInput'?'leftStatus':'rightStatus').textContent='Invalid';}
+  });
+});
+
+$('btnSwap').addEventListener('click',()=>{
+  const l=$('leftInput').value,r=$('rightInput').value;
+  $('leftInput').value=r;$('rightInput').value=l;compare();
+});
+
+$('btnClear').addEventListener('click',()=>{
+  $('leftInput').value='';$('rightInput').value='';
+  $('diffOutput').innerHTML='';$('stats').style.display='none';
+});
+
+$('btnSample').addEventListener('click',()=>{
+  $('leftInput').value=JSON.stringify({name:"John","age":30,"email":"john@old.com","address":{"city":"NYC","zip":"10001"},"skills":["JS","Python"],"active":true,"salary":50000},null,2);
+  $('rightInput').value=JSON.stringify({name:"John","age":31,"email":"john@new.com","address":{"city":"SF","zip":"94102","country":"US"},"skills":["JS","Python","Rust"],"active":true,"salary":75000,"role":"Senior Dev"},null,2);
+  compare();
+});
+})();
+</script>
+</body>
+</html>
